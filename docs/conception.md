@@ -7,7 +7,7 @@ Un joueur ouvre son monde solo à ses amis Mistly, sans ouvrir de port. Ils le r
 `<pseudo>.play.mistly.cc` dans leur liste de serveurs. Quand l'hôte n'est pas là, l'adresse le dit.
 Le monde tourne sur le PC de l'hôte ; le serveur ne fait que passer des octets.
 
-Pas dans cette version : joueurs sans Mistly, comptes hors ligne invités, versions avant 1.20.1.
+Pas dans cette version : joueurs sans Mistly, versions avant 1.20.1.
 
 ## Voies étudiées
 - **Relais WebSocket sur le serveur actuel, le mod des deux côtés (choisie)** : 0 €, IP cachées
@@ -28,6 +28,11 @@ Pas dans cette version : joueurs sans Mistly, comptes hors ligne invités, versi
 - Le jeton Minecraft reste dans le jeu. Mojang vérifie l'invité auprès du jeu de l'hôte, comme en LAN,
   et l'hôte compare ce compte à celui du ticket.
 - Le chiffrement de Minecraft va de l'invité à l'hôte : le relais ne lit pas la partie.
+- Compte hors ligne (lié à un Mist ID) : Mojang ne le connaît pas. Le site a vérifié le Mist ID avant
+  de signer le ticket, et le jeu de l'hôte ne demande pas Mojang pour lui. Il exige toujours l'UUID
+  du ticket (version 3) : personne n'entre sous le pseudo d'un autre, ni sous un compte premium.
+  Sans Mojang, Minecraft ne chiffre pas : la partie de cet invité n'a que TLS, jusqu'au relais puis
+  du relais à l'hôte. Le relais ne la lit pas et n'en garde rien.
 - Qui entre : amis (par défaut), joueurs Mistly, ou invités choisis. Les comptes bannis n'ont pas de ticket.
 - Limites : un monde par compte, 8 invités, 20 Mbit/s par monde, 20 entrées et 120 statuts par
   minute et par compte.
