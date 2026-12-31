@@ -1,0 +1,7 @@
+target
+.git
+.github
+.env
+docs
+README.md
+CLAUDE.md
