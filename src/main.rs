@@ -47,7 +47,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
 use mondes::{INVITES_MAX, Monde, Mondes, Place, Refus, Reglages};
 use ticket::{Role, Ticket, Verificateur};
@@ -56,8 +56,8 @@ use ticket::{Role, Ticket, Verificateur};
 const MESSAGE_MAX: usize = 64 * 1024;
 /// Sans rien recevoir pendant ce temps, l'autre est parti (Minecraft parle toutes les 15 s, et le
 /// relais demande un signe à l'hôte toutes les 25 s).
-const SILENCE: Duration = Duration::from_secs(75);
-const SIGNE: Duration = Duration::from_secs(25);
+const SILENCE: Duration = if cfg!(test) { Duration::from_secs(3) } else { Duration::from_secs(75) };
+const SIGNE: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(25) };
 /// Temps laissé au jeu de l'hôte pour venir chercher un invité.
 const ACCUEIL: Duration = Duration::from_secs(10);
 
@@ -131,6 +131,8 @@ async fn tenir(etat: Arc<Etat>, t: Ticket, mut ws: WebSocket) {
     let mut fin = monde.fin.subscribe();
     let (mut envoi, mut reception) = ws.split();
     let mut signe = tokio::time::interval(SIGNE);
+    // compté d'un message reçu au suivant : nos propres signes ne le repoussent pas
+    let mut limite = Instant::now() + SILENCE;
     if envoi.send(Message::Text(json!({ "type": "open" }).to_string().into())).await.is_ok() {
         loop {
             let ok = tokio::select! {
@@ -140,18 +142,21 @@ async fn tenir(etat: Arc<Etat>, t: Ticket, mut ws: WebSocket) {
                 }
                 _ = signe.tick() => envoi.send(Message::Ping(Vec::new().into())).await.is_ok(),
                 Some(texte) = rx.recv() => envoi.send(Message::Text(texte.into())).await.is_ok(),
-                recu = timeout(SILENCE, reception.next()) => match recu {
-                    Ok(Some(Ok(Message::Text(texte)))) => match Reglages::lire(&texte) {
-                        Some(r) => {
-                            *monde.reglages.lock().unwrap() = r;
-                            true
-                        }
-                        None => false,
-                    },
-                    Ok(Some(Ok(Message::Close(_)))) => false,
-                    Ok(Some(Ok(_))) => true,
-                    _ => false,
-                },
+                () = tokio::time::sleep_until(limite) => false,
+                recu = reception.next() => {
+                    limite = Instant::now() + SILENCE;
+                    match recu {
+                        Some(Ok(Message::Text(texte))) => match Reglages::lire(&texte) {
+                            Some(r) => {
+                                *monde.reglages.lock().unwrap() = r;
+                                true
+                            }
+                            None => false,
+                        },
+                        Some(Ok(Message::Close(_))) | None | Some(Err(_)) => false,
+                        Some(Ok(_)) => true,
+                    }
+                }
             };
             if !ok {
                 break;
@@ -392,6 +397,18 @@ mod tests {
         let fin = timeout(Duration::from_secs(5), g.next()).await.expect("l'invité part avec l'hôte");
         assert!(matches!(fin, None | Some(Err(_) | Ok(Msg::Close(_)))));
         assert_eq!(joindre(&a, "/v1/join", Some(&ticket(Role::Guest, 'a', 'b', true, "2"))).await.err(), Some(404));
+    }
+
+    /// Un hôte dont la connexion ne répond plus (câble débranché) : son monde se ferme, même si le
+    /// relais lui envoie encore ses signes.
+    #[tokio::test]
+    async fn un_hote_muet_est_parti() {
+        let a = serveur().await;
+        // jamais lue : aucune réponse aux signes du relais
+        let _muet = ouvrir(&a, "h").await;
+        let etat = |j: &str| ticket(Role::Guest, 'a', 'b', true, j);
+        tokio::time::sleep(SILENCE + Duration::from_secs(2)).await;
+        assert_eq!(joindre(&a, "/v1/join", Some(&etat("1"))).await.err(), Some(404));
     }
 
     #[tokio::test]
